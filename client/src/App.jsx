@@ -1,9 +1,8 @@
 
 import { useEffect, useState } from 'react'
 import './App.css'
-import { playSound } from './sound'
 
-const BOARD_SIZE = 8
+const SIZE = 8
 
 const SHAPES = [
   [[1]],
@@ -29,27 +28,18 @@ const COLORS = [
   '#F5D76E',
 ]
 
-function createEmptyBoard() {
-  return Array.from(
-    { length: BOARD_SIZE },
-    () => Array(BOARD_SIZE).fill(null)
+function emptyBoard() {
+  return Array.from({ length: SIZE }, () =>
+    Array(SIZE).fill(null)
   )
 }
 
-function createPieces() {
-  return Array.from({ length: 3 }, () => {
-    const shape = SHAPES[
-      Math.floor(Math.random() * SHAPES.length)
-    ]
-
-    return {
-      shape,
-      color: COLORS[
-        Math.floor(Math.random() * COLORS.length)
-      ],
-      id: Math.random().toString(36).slice(2),
-    }
-  })
+function newPieces() {
+  return Array.from({ length: 3 }, () => ({
+    id: Math.random().toString(36).slice(2),
+    shape: SHAPES[Math.floor(Math.random() * SHAPES.length)],
+    color: COLORS[Math.floor(Math.random() * COLORS.length)],
+  }))
 }
 
 function canPlace(board, piece, row, col) {
@@ -57,19 +47,19 @@ function canPlace(board, piece, row, col) {
 
   for (let r = 0; r < piece.shape.length; r++) {
     for (let c = 0; c < piece.shape[r].length; c++) {
-      if (piece.shape[r][c]) {
-        const newRow = row + r
-        const newCol = col + c
+      if (!piece.shape[r][c]) continue
 
-        if (
-          newRow < 0 ||
-          newRow >= BOARD_SIZE ||
-          newCol < 0 ||
-          newCol >= BOARD_SIZE ||
-          board[newRow][newCol] !== null
-        ) {
-          return false
-        }
+      const y = row + r
+      const x = col + c
+
+      if (
+        y < 0 ||
+        y >= SIZE ||
+        x < 0 ||
+        x >= SIZE ||
+        board[y][x] !== null
+      ) {
+        return false
       }
     }
   }
@@ -77,13 +67,14 @@ function canPlace(board, piece, row, col) {
   return true
 }
 
-function hasAnyMove(board, pieces) {
+// Check whether ANY available piece can fit anywhere
+function hasMove(board, pieces) {
   return pieces.some(piece => {
     if (!piece) return false
 
-    for (let row = 0; row < BOARD_SIZE; row++) {
-      for (let col = 0; col < BOARD_SIZE; col++) {
-        if (canPlace(board, piece, row, col)) {
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        if (canPlace(board, piece, r, c)) {
           return true
         }
       }
@@ -93,168 +84,263 @@ function hasAnyMove(board, pieces) {
   })
 }
 
-function App() {
-  const [board, setBoard] = useState(createEmptyBoard)
-  const [pieces, setPieces] = useState(createPieces)
-  const [selectedPiece, setSelectedPiece] = useState(null)
+export default function App() {
+  const [board, setBoard] = useState(emptyBoard)
+  const [pieces, setPieces] = useState(newPieces)
+  const [selected, setSelected] = useState(null)
+  const [hover, setHover] = useState(null)
+
   const [score, setScore] = useState(0)
-  const [bestScore, setBestScore] = useState(
-    () => Number(localStorage.getItem('blockBlitzBest')) || 0
+  const [best, setBest] = useState(
+    () => Number(localStorage.getItem('blockBlitzBest') || 0)
   )
+
   const [combo, setCombo] = useState(0)
   const [gameOver, setGameOver] = useState(false)
   const [soundOn, setSoundOn] = useState(true)
 
-  useEffect(() => {
-    localStorage.setItem('blockBlitzBest', String(bestScore))
-  }, [bestScore])
+  const [clearingCells, setClearingCells] = useState([])
+  const [isClearing, setIsClearing] = useState(false)
 
-  function play(type) {
-    if (soundOn) playSound(type)
+  useEffect(() => {
+    localStorage.setItem('blockBlitzBest', String(best))
+  }, [best])
+
+  function playTone(type) {
+    if (!soundOn) return
+
+    try {
+      const AudioContextClass =
+        window.AudioContext || window.webkitAudioContext
+
+      if (!AudioContextClass) return
+
+      const audio = new AudioContextClass()
+      const oscillator = audio.createOscillator()
+      const gain = audio.createGain()
+
+      const frequencies = {
+        select: 650,
+        place: 350,
+        clear: 800,
+        combo: 1000,
+        click: 500,
+        gameover: 180,
+      }
+
+      const duration = type === 'gameover' ? 0.35 : 0.15
+
+      oscillator.type = 'sine'
+      oscillator.frequency.value = frequencies[type] || 500
+
+      gain.gain.setValueAtTime(0.12, audio.currentTime)
+      gain.gain.exponentialRampToValueAtTime(
+        0.001,
+        audio.currentTime + duration
+      )
+
+      oscillator.connect(gain)
+      gain.connect(audio.destination)
+
+      oscillator.start()
+      oscillator.stop(audio.currentTime + duration)
+
+      oscillator.onended = () => audio.close()
+    } catch (error) {
+      console.log('Audio unavailable', error)
+    }
   }
 
   function selectPiece(index) {
-    if (gameOver || !pieces[index]) return
+    if (gameOver || isClearing || !pieces[index]) return
 
-    setSelectedPiece(index)
-    play('select')
+    setSelected(index)
+    setHover(null)
+    playTone('select')
   }
 
-  function placeBlock(row, col, pieceIndex = selectedPiece) {
+  function getPreview(row, col) {
+    if (
+      selected === null ||
+      !hover ||
+      !pieces[selected] ||
+      isClearing
+    ) {
+      return null
+    }
+
+    const piece = pieces[selected]
+    const valid = canPlace(board, piece, hover.row, hover.col)
+
+    for (let r = 0; r < piece.shape.length; r++) {
+      for (let c = 0; c < piece.shape[r].length; c++) {
+        if (
+          piece.shape[r][c] &&
+          hover.row + r === row &&
+          hover.col + c === col
+        ) {
+          return valid ? 'valid' : 'invalid'
+        }
+      }
+    }
+
+    return null
+  }
+
+  function placePiece(row, col, pieceIndex = selected) {
     if (
       gameOver ||
+      isClearing ||
       pieceIndex === null ||
       pieceIndex === undefined
-    ) return
-
-    const piece = pieces[pieceIndex]
-
-    if (!piece) return
-
-    if (!canPlace(board, piece, row, col)) {
-      play('click')
+    ) {
       return
     }
 
-    const newBoard = board.map(line => [...line])
+    const piece = pieces[pieceIndex]
+    if (!piece) return
 
+    if (!canPlace(board, piece, row, col)) {
+      playTone('click')
+      return
+    }
+
+    const nextBoard = board.map(line => [...line])
     let blockCount = 0
 
     piece.shape.forEach((line, r) => {
       line.forEach((cell, c) => {
         if (cell) {
-          newBoard[row + r][col + c] = piece.color
+          nextBoard[row + r][col + c] = piece.color
           blockCount++
         }
       })
     })
 
-    play('place')
-
     const fullRows = []
     const fullCols = []
 
-    for (let r = 0; r < BOARD_SIZE; r++) {
-      if (newBoard[r].every(cell => cell !== null)) {
+    for (let r = 0; r < SIZE; r++) {
+      if (nextBoard[r].every(cell => cell !== null)) {
         fullRows.push(r)
       }
     }
 
-    for (let c = 0; c < BOARD_SIZE; c++) {
-      let full = true
-
-      for (let r = 0; r < BOARD_SIZE; r++) {
-        if (newBoard[r][c] === null) {
-          full = false
-          break
-        }
+    for (let c = 0; c < SIZE; c++) {
+      if (nextBoard.every(line => line[c] !== null)) {
+        fullCols.push(c)
       }
-
-      if (full) fullCols.push(c)
     }
 
-    const totalCleared = fullRows.length + fullCols.length
+    const cleared = fullRows.length + fullCols.length
 
-    if (totalCleared > 0) {
-      for (const r of fullRows) {
-        for (let c = 0; c < BOARD_SIZE; c++) {
-          newBoard[r][c] = null
-        }
-      }
-
-      for (const c of fullCols) {
-        for (let r = 0; r < BOARD_SIZE; r++) {
-          newBoard[r][c] = null
-        }
-      }
-
-      play(totalCleared > 1 ? 'combo' : 'clear')
-      setCombo(previous => previous + 1)
-    } else {
-      setCombo(0)
-    }
-
-    const earnedPoints = blockCount + totalCleared * 10
-
-    const newScore = score + earnedPoints
-
-    setBoard(newBoard)
-    setScore(newScore)
-
-    if (newScore > bestScore) {
-      setBestScore(newScore)
-    }
-
-    const updatedPieces = pieces.map((item, index) =>
-      index === pieceIndex ? null : item
+    const remaining = pieces.filter(
+      (_, index) => index !== pieceIndex
     )
 
-    const remainingPieces = updatedPieces.filter(Boolean)
+    // Generate new pieces only after all three are used
+    const nextPieces =
+      remaining.length === 0 ? newPieces() : remaining
 
-    if (remainingPieces.length === 0) {
-      setPieces(createPieces())
-      setSelectedPiece(null)
+    const points = blockCount + cleared * 10
+    const nextScore = score + points
+
+    setScore(nextScore)
+
+    if (nextScore > best) {
+      setBest(nextScore)
+    }
+
+    if (cleared > 0) {
+      setCombo(value => value + 1)
+      playTone(cleared > 1 ? 'combo' : 'clear')
+    } else {
+      setCombo(0)
+      playTone('place')
+    }
+
+    setPieces(nextPieces)
+    setSelected(null)
+    setHover(null)
+
+    // No lines to clear: check the updated board immediately
+    if (cleared === 0) {
+      setBoard(nextBoard)
+
+      if (!hasMove(nextBoard, nextPieces)) {
+        setGameOver(true)
+        playTone('gameover')
+      }
+
       return
     }
 
-    setPieces(updatedPieces)
-    setSelectedPiece(null)
+    // Find cells belonging to completed rows and columns
+    const cellsToClear = []
 
-    if (!hasAnyMove(newBoard, remainingPieces)) {
-      setGameOver(true)
-      play('gameover')
-    }
+    fullRows.forEach(r => {
+      for (let c = 0; c < SIZE; c++) {
+        cellsToClear.push(`${r}-${c}`)
+      }
+    })
+
+    fullCols.forEach(c => {
+      for (let r = 0; r < SIZE; r++) {
+        cellsToClear.push(`${r}-${c}`)
+      }
+    })
+
+    setBoard(nextBoard)
+    setClearingCells([...new Set(cellsToClear)])
+    setIsClearing(true)
+
+    // Clear lines after animation, then check available moves
+    setTimeout(() => {
+      const finalBoard = nextBoard.map(line => [...line])
+
+      fullRows.forEach(r => {
+        for (let c = 0; c < SIZE; c++) {
+          finalBoard[r][c] = null
+        }
+      })
+
+      fullCols.forEach(c => {
+        for (let r = 0; r < SIZE; r++) {
+          finalBoard[r][c] = null
+        }
+      })
+
+      setBoard(finalBoard)
+      setClearingCells([])
+      setIsClearing(false)
+
+      if (!hasMove(finalBoard, nextPieces)) {
+        setGameOver(true)
+        playTone('gameover')
+      }
+    }, 350)
   }
 
   function restartGame() {
-    setBoard(createEmptyBoard())
-    setPieces(createPieces())
-    setSelectedPiece(null)
+    setBoard(emptyBoard())
+    setPieces(newPieces())
+    setSelected(null)
+    setHover(null)
     setScore(0)
     setCombo(0)
+    setClearingCells([])
+    setIsClearing(false)
     setGameOver(false)
-    play('click')
-  }
-
-  function handleDragStart(event, index) {
-    if (!pieces[index] || gameOver) {
-      event.preventDefault()
-      return
-    }
-
-    event.dataTransfer.setData('pieceIndex', String(index))
-    setSelectedPiece(index)
+    playTone('click')
   }
 
   function handleDrop(event, row, col) {
     event.preventDefault()
 
-    const index = Number(
-      event.dataTransfer.getData('pieceIndex')
-    )
+    const index = Number(event.dataTransfer.getData('pieceIndex'))
 
     if (Number.isInteger(index)) {
-      placeBlock(row, col, index)
+      placePiece(row, col, index)
     }
   }
 
@@ -300,7 +386,7 @@ function App() {
 
           <div className="stat-card">
             <span>BEST SCORE</span>
-            <strong>{bestScore}</strong>
+            <strong>{best}</strong>
           </div>
 
           <div className="stat-card">
@@ -316,69 +402,95 @@ function App() {
               <span>8 × 8</span>
             </div>
 
-            <div className="board">
-              {board.map((row, rowIndex) =>
-                row.map((cell, colIndex) => (
-                  <div
-                    key={`${rowIndex}-${colIndex}`}
-                    className={`board-cell ${cell ? 'filled' : ''}`}
-                    style={{
-                      backgroundColor: cell || undefined,
-                    }}
-                    onClick={() => placeBlock(rowIndex, colIndex)}
-                    onDragOver={event => event.preventDefault()}
-                    onDrop={event =>
-                      handleDrop(event, rowIndex, colIndex)
-                    }
-                  />
-                ))
+            <div
+              className="board"
+              onMouseLeave={() => setHover(null)}
+            >
+              {board.map((line, row) =>
+                line.map((cell, col) => {
+                  const preview = getPreview(row, col)
+                  const isClearingCell = clearingCells.includes(
+                    `${row}-${col}`
+                  )
+
+                  let background = cell || '#302842'
+
+                  if (preview === 'valid') {
+                    background = '#39d99a'
+                  }
+
+                  if (preview === 'invalid') {
+                    background = '#ff526b'
+                  }
+
+                  return (
+                    <div
+                      key={`${row}-${col}`}
+                      className={[
+                        'board-cell',
+                        cell ? 'filled' : '',
+                        preview ? `preview-${preview}` : '',
+                        isClearingCell ? 'clearing' : '',
+                      ].join(' ')}
+                      style={{ backgroundColor: background }}
+                      onMouseEnter={() => setHover({ row, col })}
+                      onClick={() => placePiece(row, col)}
+                      onDragOver={event => event.preventDefault()}
+                      onDrop={event => handleDrop(event, row, col)}
+                    />
+                  )
+                })
               )}
             </div>
 
             <p className="board-hint">
-              Select a block and tap a board cell to place it.
+              Select a block, then move your mouse over the board to preview it.
             </p>
           </div>
 
           <aside className="pieces-section">
             <div className="section-heading">
               <h3>Your Blocks</h3>
-              <span>{pieces.filter(Boolean).length} LEFT</span>
+              <span>{pieces.length} LEFT</span>
             </div>
 
             <div className="pieces-list">
               {pieces.map((piece, index) => (
                 <button
-                  key={piece?.id || `empty-${index}`}
+                  key={piece.id}
                   className={`piece-card ${
-                    selectedPiece === index ? 'selected' : ''
-                  } ${!piece ? 'used' : ''}`}
+                    selected === index ? 'selected' : ''
+                  }`}
                   onClick={() => selectPiece(index)}
-                  draggable={Boolean(piece)}
-                  onDragStart={event =>
-                    handleDragStart(event, index)
-                  }
-                  disabled={!piece || gameOver}
+                  draggable={!isClearing && !gameOver}
+                  onDragStart={event => {
+                    if (isClearing || gameOver) {
+                      event.preventDefault()
+                      return
+                    }
+
+                    setSelected(index)
+                    event.dataTransfer.setData(
+                      'pieceIndex',
+                      String(index)
+                    )
+                  }}
                 >
-                  {piece ? (
-                    <div className="piece-grid">
-                      {piece.shape.map((row, r) =>
-                        row.map((cell, c) => (
-                          <div
-                            key={`${r}-${c}`}
-                            className="piece-cell"
-                            style={{
-                              backgroundColor: cell
-                                ? piece.color
-                                : 'transparent',
-                            }}
-                          />
-                        ))
-                      )}
-                    </div>
-                  ) : (
-                    <span className="used-label">USED</span>
-                  )}
+                  <div className="piece-grid">
+                    {piece.shape.map((line, r) =>
+                      line.map((cell, c) => (
+                        <div
+                          key={`${r}-${c}`}
+                          className="piece-cell"
+                          style={{
+                            backgroundColor: cell
+                              ? piece.color
+                              : 'transparent',
+                          }}
+                        />
+                      ))
+                    )}
+                  </div>
                 </button>
               ))}
             </div>
@@ -386,7 +498,7 @@ function App() {
             <div className="instructions">
               <h3>How to Play</h3>
               <p>1. Select any available block.</p>
-              <p>2. Place it on the game board.</p>
+              <p>2. Preview and place it on the board.</p>
               <p>3. Complete rows or columns to clear them.</p>
               <p>4. Keep playing and beat your best score!</p>
             </div>
@@ -407,7 +519,10 @@ function App() {
               <strong>{score}</strong>
             </div>
 
-            <button className="restart-button" onClick={restartGame}>
+            <button
+              className="restart-button"
+              onClick={restartGame}
+            >
               ↻ Play Again
             </button>
           </div>
@@ -416,5 +531,3 @@ function App() {
     </div>
   )
 }
-
-export default App
