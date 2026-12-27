@@ -1,21 +1,31 @@
 
-const express = require('express')
-const cors = require('cors')
-require('dotenv').config()
+const express = require('express');
+const cors = require('cors');
+require('dotenv').config();
 
-const app = express()
+const connectDB = require('./config/db');
+const gameRoutes = require('./routes/gameRoutes');
 
-app.use(cors())
-app.use(express.json())
+const app = express();
 
+app.use(cors());
+app.use(express.json());
+
+// MongoDB Connection
+connectDB();
+
+// Test Route
 app.get('/', (req, res) => {
   res.json({
     message: 'BLOCK BLITZ Backend is running!'
-  })
-})
+  });
+});
 
-const PORT = process.env.PORT || 5000
+// Game Routes
+app.use('/api/games', gameRoutes);
+
+const PORT = process.env.PORT || 5000;
 
 app.listen(PORT, () => {
-  console.log(`BLOCK BLITZ Server running on port ${PORT}`)
-})
+  console.log(`BLOCK BLITZ Server running on port ${PORT}`);
+});

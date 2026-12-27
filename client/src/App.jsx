@@ -1,6 +1,8 @@
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import './App.css'
+
+const API_URL = 'http://localhost:5000/api/games'
 
 const SIZE = 8
 
@@ -67,7 +69,6 @@ function canPlace(board, piece, row, col) {
   return true
 }
 
-// Check whether ANY available piece can fit anywhere
 function hasMove(board, pieces) {
   return pieces.some(piece => {
     if (!piece) return false
@@ -102,10 +103,129 @@ export default function App() {
   const [clearingCells, setClearingCells] = useState([])
   const [isClearing, setIsClearing] = useState(false)
 
+  const [gameId, setGameId] = useState(null)
+
+  const [gameHistory, setGameHistory] = useState([])
+  const [historyLoading, setHistoryLoading] = useState(true)
+  const [historyError, setHistoryError] = useState('')
+
+  const gameStarted = useRef(false)
+  const completedGameId = useRef(null)
+
   useEffect(() => {
     localStorage.setItem('blockBlitzBest', String(best))
   }, [best])
 
+  // Load Game History
+  async function loadGameHistory() {
+    try {
+      setHistoryLoading(true)
+      setHistoryError('')
+
+      const response = await fetch(`${API_URL}/history`)
+      const data = await response.json()
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || 'Unable to load game history')
+      }
+
+      setGameHistory(Array.isArray(data.games) ? data.games : [])
+    } catch (error) {
+      console.error('Game History Error:', error)
+      setHistoryError('Unable to load game history.')
+    } finally {
+      setHistoryLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadGameHistory()
+  }, [])
+
+  // Start Game API
+  async function startGame() {
+    try {
+      setGameId(null)
+
+      const response = await fetch(`${API_URL}/start`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      })
+
+      const data = await response.json()
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || 'Unable to start game')
+      }
+
+      setGameId(data.game._id)
+      completedGameId.current = null
+
+      console.log('Game Started:', data.game._id)
+    } catch (error) {
+      console.error('Start Game Error:', error)
+    }
+  }
+
+  useEffect(() => {
+    if (gameStarted.current) return
+
+    gameStarted.current = true
+    startGame()
+  }, [])
+
+
+  // Complete Game API
+  useEffect(() => {
+    if (!gameOver || !gameId) return
+
+    if (completedGameId.current === gameId) return
+
+    completedGameId.current = gameId
+
+    const completeGame = async () => {
+      try {
+        const response = await fetch(`${API_URL}/complete`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            gameId,
+            score,
+          }),
+        })
+
+        const data = await response.json()
+
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || 'Unable to save game')
+        }
+
+        console.log('Game Score Saved:', data.game)
+        await loadGameHistory()
+      } catch (error) {
+        console.error('Complete Game Error:', error)
+      }
+    }
+
+    completeGame()
+  }, [gameOver, gameId, score])
+
+  // Check Game Over
+  useEffect(() => {
+    if (gameOver || isClearing || pieces.length === 0) return
+
+    if (!hasMove(board, pieces)) {
+      setGameOver(true)
+      playTone('gameover')
+    }
+  }, [board, pieces, isClearing, gameOver])
+
+  // Sound Function
   function playTone(type) {
     if (!soundOn) return
 
@@ -151,6 +271,7 @@ export default function App() {
     }
   }
 
+  // Select Piece
   function selectPiece(index) {
     if (gameOver || isClearing || !pieces[index]) return
 
@@ -159,6 +280,7 @@ export default function App() {
     playTone('select')
   }
 
+  // Preview
   function getPreview(row, col) {
     if (
       selected === null ||
@@ -187,6 +309,7 @@ export default function App() {
     return null
   }
 
+  // Place Piece and Update Score
   function placePiece(row, col, pieceIndex = selected) {
     if (
       gameOver ||
@@ -238,10 +361,10 @@ export default function App() {
       (_, index) => index !== pieceIndex
     )
 
-    // Generate new pieces only after all three are used
     const nextPieces =
       remaining.length === 0 ? newPieces() : remaining
 
+    // Score Calculation
     const points = blockCount + cleared * 10
     const nextScore = score + points
 
@@ -263,7 +386,6 @@ export default function App() {
     setSelected(null)
     setHover(null)
 
-    // No lines to clear: check the updated board immediately
     if (cleared === 0) {
       setBoard(nextBoard)
 
@@ -275,7 +397,6 @@ export default function App() {
       return
     }
 
-    // Find cells belonging to completed rows and columns
     const cellsToClear = []
 
     fullRows.forEach(r => {
@@ -294,7 +415,6 @@ export default function App() {
     setClearingCells([...new Set(cellsToClear)])
     setIsClearing(true)
 
-    // Clear lines after animation, then check available moves
     setTimeout(() => {
       const finalBoard = nextBoard.map(line => [...line])
 
@@ -321,6 +441,7 @@ export default function App() {
     }, 350)
   }
 
+  // Restart Game
   function restartGame() {
     setBoard(emptyBoard())
     setPieces(newPieces())
@@ -331,9 +452,12 @@ export default function App() {
     setClearingCells([])
     setIsClearing(false)
     setGameOver(false)
+
+    startGame()
     playTone('click')
   }
 
+  // Drag and Drop
   function handleDrop(event, row, col) {
     event.preventDefault()
 
@@ -409,6 +533,7 @@ export default function App() {
               {board.map((line, row) =>
                 line.map((cell, col) => {
                   const preview = getPreview(row, col)
+
                   const isClearingCell = clearingCells.includes(
                     `${row}-${col}`
                   )
@@ -470,6 +595,7 @@ export default function App() {
                     }
 
                     setSelected(index)
+
                     event.dataTransfer.setData(
                       'pieceIndex',
                       String(index)
@@ -504,8 +630,102 @@ export default function App() {
             </div>
           </aside>
         </section>
+
+        {/* Game History */}
+        <section
+          className="game-history-section"
+          style={{
+            marginTop: '28px',
+            padding: '22px',
+            borderRadius: '18px',
+            background: 'rgba(35, 27, 51, 0.72)',
+            border: '1px solid rgba(255, 255, 255, 0.10)',
+          }}
+        >
+          <div className="section-heading">
+            <h3>Game History</h3>
+
+            <button
+              type="button"
+              className="sound-button"
+              onClick={loadGameHistory}
+            >
+              ↻ Refresh
+            </button>
+          </div>
+
+          {historyLoading ? (
+            <p style={{ color: '#c9bfd8' }}>
+              Loading game history...
+            </p>
+          ) : historyError ? (
+            <p style={{ color: '#ff8b9c' }}>
+              {historyError}
+            </p>
+          ) : gameHistory.length === 0 ? (
+            <p style={{ color: '#c9bfd8' }}>
+              No completed games yet. Finish a game to see your history here.
+            </p>
+          ) : (
+            <div style={{ display: 'grid', gap: '10px' }}>
+              {gameHistory.map((game, index) => (
+                <div
+                  key={game._id || index}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '10px',
+                    padding: '14px 16px',
+                    borderRadius: '12px',
+                    background: 'rgba(255, 255, 255, 0.06)',
+                    border: '1px solid rgba(255, 255, 255, 0.08)',
+                  }}
+                >
+                  <div>
+                    <strong style={{
+                      display: 'block',
+                      color: '#ffffff'
+                    }}>
+                      Game #{gameHistory.length - index}
+                    </strong>
+
+                    <span style={{
+                      color: '#b9aecb',
+                      fontSize: '13px'
+                    }}>
+                      {game.completedAt
+                        ? new Date(game.completedAt).toLocaleString()
+                        : 'Completion date unavailable'}
+                    </span>
+                  </div>
+
+                  <div style={{ textAlign: 'right' }}>
+                    <strong style={{
+                      color: '#51D6C5',
+                      fontSize: '18px'
+                    }}>
+                      {Number(game.score || 0)} pts
+                    </strong>
+
+                    <span style={{
+                      display: 'block',
+                      color: '#9be7c9',
+                      fontSize: '12px',
+                      textTransform: 'capitalize'
+                    }}>
+                      {game.status || 'completed'}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </main>
 
+      {/* Game Over */}
       {gameOver && (
         <div className="game-over-overlay">
           <div className="game-over-card">
