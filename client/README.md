@@ -1,16 +1,83 @@
-# React + Vite
+# 🎮 BLOCK BLITZ
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+**BLOCK BLITZ** is a browser-based block puzzle game developed using React.js and Java Spring Boot.
 
-Currently, two official plugins are available:
+The game allows players to place different blocks on an 8×8 board, clear complete rows and columns, and achieve higher scores.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## 🚀 Features
 
-## React Compiler
+- 8×8 Game Board
+- Interactive Block Placement
+- Score System
+- Best Score Tracking
+- Combo Counter
+- Row and Column Clearing
+- Game Over Detection
+- Restart Game
+- Game History
+- Backend API Integration
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## 🛠️ Technologies Used
 
-## Expanding the Oxlint configuration
+### Frontend
+- React.js
+- JavaScript
+- HTML5
+- CSS3
+- Vite
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+### Backend
+- Java
+- Spring Boot
+- REST API
+
+## 📁 Project Structure
+
+- `client/` – React frontend
+- `server/` – Node.js backend (additional backend files)
+- `README.md` – Project documentation
+
+## 💻 Run Frontend Locally
+
+1. Clone the repository.
+2. Open the project folder.
+3. Navigate to the client folder:
+
+```bash
+cd client
+```
+
+4. Install dependencies:
+
+```bash
+npm install
+```
+
+5. Start the frontend:
+
+```bash
+npm run dev
+```
+
+Frontend runs at `http://localhost:5173`.
+
+## ⚙️ Backend API
+
+The Spring Boot backend runs locally on port `8080`.
+
+Available endpoints:
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/games/test` | Test backend |
+| POST | `/api/games/start` | Start a new game |
+| POST | `/api/games/complete` | Complete and save score |
+| GET | `/api/games/history` | Get game history |
+
+**Note:** Game history currently uses temporary in-memory storage and resets when the backend restarts.
+
+## 👩‍💻 Developer
+
+**Kiran Sarkate**
+
+Full Stack Development Intern
