@@ -2,7 +2,7 @@
 import { useEffect, useState, useRef } from 'react'
 import './App.css'
 
-const API_URL = 'http://localhost:5000/api/games'
+const API_URL = 'http://localhost:8080/api/games'
 
 const SIZE = 8
 
