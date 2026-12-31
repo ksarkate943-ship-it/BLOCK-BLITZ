@@ -2,8 +2,7 @@
 import { useEffect, useState, useRef } from 'react'
 import './App.css'
 
-const API_URL = 'http://localhost:8080/api/games'
-
+const API_URL = 'http://localhost:5000/api/games'
 const SIZE = 8
 
 const SHAPES = [
@@ -104,17 +103,25 @@ export default function App() {
   const [isClearing, setIsClearing] = useState(false)
 
   const [gameId, setGameId] = useState(null)
-
   const [gameHistory, setGameHistory] = useState([])
   const [historyLoading, setHistoryLoading] = useState(true)
   const [historyError, setHistoryError] = useState('')
 
   const gameStarted = useRef(false)
   const completedGameId = useRef(null)
+  const clearTimer = useRef(null)
 
   useEffect(() => {
     localStorage.setItem('blockBlitzBest', String(best))
   }, [best])
+
+  useEffect(() => {
+    return () => {
+      if (clearTimer.current) {
+        clearTimeout(clearTimer.current)
+      }
+    }
+  }, [])
 
   // Load Game History
   async function loadGameHistory() {
@@ -126,12 +133,12 @@ export default function App() {
       const data = await response.json()
 
       if (!response.ok || !data.success) {
-        throw new Error(data.message || 'Unable to load game history')
+        throw new Error(data.message || 'Unable to load history')
       }
 
       setGameHistory(Array.isArray(data.games) ? data.games : [])
     } catch (error) {
-      console.error('Game History Error:', error)
+      console.error('History Error:', error)
       setHistoryError('Unable to load game history.')
     } finally {
       setHistoryLoading(false)
@@ -146,6 +153,7 @@ export default function App() {
   async function startGame() {
     try {
       setGameId(null)
+      completedGameId.current = null
 
       const response = await fetch(`${API_URL}/start`, {
         method: 'POST',
@@ -162,8 +170,6 @@ export default function App() {
       }
 
       setGameId(data.game._id)
-      completedGameId.current = null
-
       console.log('Game Started:', data.game._id)
     } catch (error) {
       console.error('Start Game Error:', error)
@@ -177,16 +183,14 @@ export default function App() {
     startGame()
   }, [])
 
-
   // Complete Game API
   useEffect(() => {
     if (!gameOver || !gameId) return
-
     if (completedGameId.current === gameId) return
 
     completedGameId.current = gameId
 
-    const completeGame = async () => {
+    async function completeGame() {
       try {
         const response = await fetch(`${API_URL}/complete`, {
           method: 'POST',
@@ -215,17 +219,7 @@ export default function App() {
     completeGame()
   }, [gameOver, gameId, score])
 
-  // Check Game Over
-  useEffect(() => {
-    if (gameOver || isClearing || pieces.length === 0) return
-
-    if (!hasMove(board, pieces)) {
-      setGameOver(true)
-      playTone('gameover')
-    }
-  }, [board, pieces, isClearing, gameOver])
-
-  // Sound Function
+  // Sound
   function playTone(type) {
     if (!soundOn) return
 
@@ -264,14 +258,13 @@ export default function App() {
 
       oscillator.start()
       oscillator.stop(audio.currentTime + duration)
-
       oscillator.onended = () => audio.close()
     } catch (error) {
-      console.log('Audio unavailable', error)
+      console.log('Audio unavailable:', error)
     }
   }
 
-  // Select Piece
+  // Select Block
   function selectPiece(index) {
     if (gameOver || isClearing || !pieces[index]) return
 
@@ -309,7 +302,7 @@ export default function App() {
     return null
   }
 
-  // Place Piece and Update Score
+  // Place Block and Calculate Score
   function placePiece(row, col, pieceIndex = selected) {
     if (
       gameOver ||
@@ -340,14 +333,17 @@ export default function App() {
       })
     })
 
+    // Find complete rows
     const fullRows = []
-    const fullCols = []
 
     for (let r = 0; r < SIZE; r++) {
       if (nextBoard[r].every(cell => cell !== null)) {
         fullRows.push(r)
       }
     }
+
+    // Find complete columns
+    const fullCols = []
 
     for (let c = 0; c < SIZE; c++) {
       if (nextBoard.every(line => line[c] !== null)) {
@@ -361,10 +357,11 @@ export default function App() {
       (_, index) => index !== pieceIndex
     )
 
-    const nextPieces =
-      remaining.length === 0 ? newPieces() : remaining
+    const nextPieces = remaining.length === 0
+      ? newPieces()
+      : remaining
 
-    // Score Calculation
+    // Score: points for each block placed and each cleared line
     const points = blockCount + cleared * 10
     const nextScore = score + points
 
@@ -386,6 +383,7 @@ export default function App() {
     setSelected(null)
     setHover(null)
 
+    // No line to clear
     if (cleared === 0) {
       setBoard(nextBoard)
 
@@ -397,6 +395,7 @@ export default function App() {
       return
     }
 
+    // Mark cells for animation
     const cellsToClear = []
 
     fullRows.forEach(r => {
@@ -415,7 +414,7 @@ export default function App() {
     setClearingCells([...new Set(cellsToClear)])
     setIsClearing(true)
 
-    setTimeout(() => {
+    clearTimer.current = setTimeout(() => {
       const finalBoard = nextBoard.map(line => [...line])
 
       fullRows.forEach(r => {
@@ -441,8 +440,13 @@ export default function App() {
     }, 350)
   }
 
-  // Restart Game
+  // Restart
   function restartGame() {
+    if (clearTimer.current) {
+      clearTimeout(clearTimer.current)
+      clearTimer.current = null
+    }
+
     setBoard(emptyBoard())
     setPieces(newPieces())
     setSelected(null)
@@ -463,7 +467,7 @@ export default function App() {
 
     const index = Number(event.dataTransfer.getData('pieceIndex'))
 
-    if (Number.isInteger(index)) {
+    if (Number.isInteger(index) && index >= 0 && index < pieces.length) {
       placePiece(row, col, index)
     }
   }
@@ -491,7 +495,7 @@ export default function App() {
         <section className="game-heading">
           <div>
             <p className="eyebrow">WELCOME TO</p>
-            <h2>Block Blitz</h2>
+            <h1>Block Blitz</h1>
             <p className="subtitle">
               Place blocks, clear lines and beat your best score!
             </p>
@@ -504,18 +508,18 @@ export default function App() {
 
         <section className="stats">
           <div className="stat-card">
-            <span>YOUR SCORE</span>
-            <strong>{score}</strong>
+            <p>YOUR SCORE</p>
+            <h2>{score}</h2>
           </div>
 
           <div className="stat-card">
-            <span>BEST SCORE</span>
-            <strong>{best}</strong>
+            <p>BEST SCORE</p>
+            <h2>{best}</h2>
           </div>
 
           <div className="stat-card">
-            <span>COMBO</span>
-            <strong>{combo} 🔥</strong>
+            <p>COMBO</p>
+            <h2>{combo} 🔥</h2>
           </div>
         </section>
 
@@ -569,7 +573,8 @@ export default function App() {
             </div>
 
             <p className="board-hint">
-              Select a block, then move your mouse over the board to preview it.
+              Select a block below, then click an empty position on the board.
+              You can also drag and drop blocks.
             </p>
           </div>
 
@@ -583,6 +588,7 @@ export default function App() {
               {pieces.map((piece, index) => (
                 <button
                   key={piece.id}
+                  type="button"
                   className={`piece-card ${
                     selected === index ? 'selected' : ''
                   }`}
@@ -602,7 +608,12 @@ export default function App() {
                     )
                   }}
                 >
-                  <div className="piece-grid">
+                  <div
+                    className="piece-grid"
+                    style={{
+                      gridTemplateColumns: `repeat(${piece.shape[0].length}, 1fr)`,
+                    }}
+                  >
                     {piece.shape.map((line, r) =>
                       line.map((cell, c) => (
                         <div
@@ -612,6 +623,9 @@ export default function App() {
                             backgroundColor: cell
                               ? piece.color
                               : 'transparent',
+                            boxShadow: cell
+                              ? '0 2px 5px rgba(0,0,0,0.25)'
+                              : 'none',
                           }}
                         />
                       ))
@@ -624,14 +638,14 @@ export default function App() {
             <div className="instructions">
               <h3>How to Play</h3>
               <p>1. Select any available block.</p>
-              <p>2. Preview and place it on the board.</p>
+              <p>2. Click an empty position on the board.</p>
               <p>3. Complete rows or columns to clear them.</p>
               <p>4. Keep playing and beat your best score!</p>
             </div>
           </aside>
         </section>
 
-        {/* Game History */}
+        {/* GAME HISTORY */}
         <section
           className="game-history-section"
           style={{
@@ -684,17 +698,11 @@ export default function App() {
                   }}
                 >
                   <div>
-                    <strong style={{
-                      display: 'block',
-                      color: '#ffffff'
-                    }}>
+                    <strong style={{ display: 'block', color: '#ffffff' }}>
                       Game #{gameHistory.length - index}
                     </strong>
 
-                    <span style={{
-                      color: '#b9aecb',
-                      fontSize: '13px'
-                    }}>
+                    <span style={{ color: '#b9aecb', fontSize: '13px' }}>
                       {game.completedAt
                         ? new Date(game.completedAt).toLocaleString()
                         : 'Completion date unavailable'}
@@ -702,19 +710,23 @@ export default function App() {
                   </div>
 
                   <div style={{ textAlign: 'right' }}>
-                    <strong style={{
-                      color: '#51D6C5',
-                      fontSize: '18px'
-                    }}>
+                    <strong
+                      style={{
+                        color: '#51D6C5',
+                        fontSize: '18px',
+                      }}
+                    >
                       {Number(game.score || 0)} pts
                     </strong>
 
-                    <span style={{
-                      display: 'block',
-                      color: '#9be7c9',
-                      fontSize: '12px',
-                      textTransform: 'capitalize'
-                    }}>
+                    <span
+                      style={{
+                        display: 'block',
+                        color: '#9be7c9',
+                        fontSize: '12px',
+                        textTransform: 'capitalize',
+                      }}
+                    >
                       {game.status || 'completed'}
                     </span>
                   </div>
@@ -725,7 +737,7 @@ export default function App() {
         </section>
       </main>
 
-      {/* Game Over */}
+      {/* GAME OVER */}
       {gameOver && (
         <div className="game-over-overlay">
           <div className="game-over-card">
@@ -735,7 +747,7 @@ export default function App() {
             <p>No more valid moves available.</p>
 
             <div className="final-score">
-              <span>FINAL SCORE</span>
+              <p>FINAL SCORE</p>
               <strong>{score}</strong>
             </div>
 
